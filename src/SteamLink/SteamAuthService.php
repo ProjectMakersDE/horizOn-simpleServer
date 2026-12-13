@@ -5,7 +5,7 @@ require_once __DIR__ . '/SteamIdentityService.php';
 
 /**
  * Steam sign in, sign up and link with the horizOn Cloud contract
- * (docs/features/steam-link/API-ENDPOINTS.md of the horizOn workspace).
+ * (docs/features/steam-integration/API-ENDPOINTS.md of the horizOn workspace).
  *
  * Every method answers `['status' => HTTP status, 'body' => JSON body]`. One Steam ID belongs to
  * at most one player of this installation, enforced by the unique index idx_users_steam_id.

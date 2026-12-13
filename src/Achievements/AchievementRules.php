@@ -78,7 +78,7 @@ class AchievementRules
             usort($normalized,static function($a,$b){return strcmp($a['key'],$b['key']);});$rewards=['values'=>$normalized];
             foreach($rewards['values']as$value)if(!isset($values[$value['key']])||$value['amount']>$values[$value['key']]['maxBalance'])self::fail('UNKNOWN_VALUE','Reward must fit a configured maximum balance',422);
             $definition=['key'=>$key,'name'=>$name,'description'=>$description,'imageUrl'=>$image,'hidden'=>$hidden,'active'=>$enabled,'mode'=>$mode,'condition'=>$condition,'rewards'=>$rewards];
-            // Steam Link: the Steam achievement the game sets on unlock. Stored only when set, so older catalogues stay byte-identical.
+            // Steam Integration: the Steam achievement the game sets on unlock. Stored only when set, so older catalogues stay byte-identical.
             $steamApiName=$row['steamApiName']??null;
             if($steamApiName!==null){
                 if(!is_string($steamApiName)||!preg_match('/^[A-Za-z0-9_]{1,128}$/D',$steamApiName))self::invalid('Invalid steamApiName');

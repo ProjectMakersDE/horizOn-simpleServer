@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Calls to Valve's partner Web API for Steam Link.
+ * Calls to Valve's partner Web API for Steam Integration.
  *
  * Every call carries the publisher Web API key as the `key` query parameter, as Valve
  * requires. The request URL is therefore never logged, transport warnings are suppressed and
