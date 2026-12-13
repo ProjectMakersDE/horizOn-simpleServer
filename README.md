@@ -904,7 +904,7 @@ horizOn-simpleServer/
 │   ├── News/
 │   ├── PlayerProfile/
 │   ├── RemoteConfig/
-│   ├── SteamLink/            # Steam sign in, link, friend match, Valve Web API client
+│   ├── SteamIntegration/     # Steam sign in, link, friend match, Valve Web API client
 │   ├── UserFeedback/
 │   ├── UserLogs/
 │   └── UserManagement/
