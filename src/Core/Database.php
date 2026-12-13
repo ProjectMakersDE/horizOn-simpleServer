@@ -119,7 +119,7 @@ class Database
         $pdo->prepare($insert . ' INTO inbox_catalog(id,data) VALUES (1,?)')->execute([json_encode($state, JSON_THROW_ON_ERROR)]);
     }
 
-    /** One existing bootstrap metadata query checks both timestamps; no extra login read. */
+    /** One existing bootstrap metadata query checks the timestamps and Steam columns; no extra login read. */
     public static function ensureUserActivityColumns(PDO $pdo): void
     {
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
@@ -128,6 +128,13 @@ class Database
             : array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
         foreach (['created_at_millis', 'last_login_millis'] as $column) if (!in_array($column, $columns, true))
             $pdo->exec('ALTER TABLE users ADD COLUMN ' . $column . ($mysql ? ' BIGINT NULL' : ' INTEGER'));
+        // Steam Link: the verified 64 bit Steam ID (17 digits) and the friend match interval gate.
+        if (!in_array('steam_id', $columns, true))
+            $pdo->exec('ALTER TABLE users ADD COLUMN steam_id ' . ($mysql ? 'VARCHAR(20) NULL' : 'TEXT'));
+        if (!in_array('steam_friends_match_at', $columns, true))
+            $pdo->exec('ALTER TABLE users ADD COLUMN steam_friends_match_at ' . ($mysql ? 'BIGINT NULL' : 'INTEGER'));
+        // One Steam ID per installation. NULL (no Steam) may repeat in SQLite and MySQL unique indexes.
+        self::createIndexIfNotExists($pdo, $mysql ? 'mysql' : 'sqlite', 'idx_users_steam_id', 'users', 'steam_id', true, true);
     }
 
     public static function nowMillis(): int { return (int)floor(microtime(true) * 1000); }

@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS users (
     unlocks TEXT,
     created_at_millis INTEGER,
     last_login_millis INTEGER,
+    steam_id TEXT,
+    steam_friends_match_at INTEGER,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

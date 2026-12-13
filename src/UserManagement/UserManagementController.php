@@ -6,6 +6,11 @@ class UserManagementController
 {
     public static function signup(Request $request): void
     {
+        if ($request->body('type') === 'STEAM') {
+            SteamLinkController::signUp($request);
+            return;
+        }
+
         // --- Apple Sign-In path ---
         $appleToken = (string)$request->body('appleIdentityToken', '');
         if ($appleToken !== '') {
@@ -56,7 +61,7 @@ class UserManagementController
         $username = $request->body('username', '');
 
         if ($type !== 'ANONYMOUS') {
-            Response::badRequest('Only ANONYMOUS signup is supported by this server (or provide appleIdentityToken)');
+            Response::badRequest('Only ANONYMOUS and STEAM signup are supported by this server (or provide appleIdentityToken)');
             return;
         }
 
@@ -90,6 +95,11 @@ class UserManagementController
 
     public static function signin(Request $request): void
     {
+        if ($request->body('type') === 'STEAM') {
+            SteamLinkController::signIn($request);
+            return;
+        }
+
         // --- Apple Sign-In path ---
         $appleToken = (string)$request->body('appleIdentityToken', '');
         if ($appleToken !== '') {
@@ -128,7 +138,7 @@ class UserManagementController
         $anonymousToken = $request->body('anonymousToken', '');
 
         if ($type !== 'ANONYMOUS') {
-            Response::badRequest('Only ANONYMOUS signin is supported by this server (or provide appleIdentityToken)');
+            Response::badRequest('Only ANONYMOUS and STEAM signin are supported by this server (or provide appleIdentityToken)');
             return;
         }
 

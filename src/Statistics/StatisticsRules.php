@@ -100,7 +100,7 @@ class StatisticsRules
         }
         return ['userId' => $user] + self::definitions($catalog, $known) + ['revision' => $state['revision'], 'values' => $values,
             'operationWindow' => ['serverTimeUnixMillis' => $now, 'maxAgeSeconds' => 86400, 'maxFutureSkewSeconds' => 30],
-            'operationId' => $operation, 'replayed' => $replayed, 'newlyUnlocked' => []];
+            'operationId' => $operation, 'replayed' => $replayed, 'newlyUnlocked' => [], 'newlyUnlockedSteamApiNames' => []];
     }
     /** Receipt replay is checked before current policy, age and eviction, exactly as in Cloud. */
     public static function apply(string $user, array $state, array $catalog, string $operation, array $updates, int $now): array

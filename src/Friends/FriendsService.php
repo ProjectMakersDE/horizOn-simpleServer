@@ -164,13 +164,19 @@ class FriendsService implements FriendsBlockPolicy
     }
     public function change(string $action, string $user, string $target, $expectedRevision, $requestId = null): array
     {
+        $user = FriendsRules::uuid($user);
+        return $this->view($user, $this->commit($action, $user, $target, $expectedRevision, $requestId, true));
+    }
+    /** One relationship transition. $notify false sends no Inbox notice (silent Steam requests). Answers the actor state. */
+    private function commit(string $action, string $user, string $target, $expectedRevision, $requestId, bool $notify): array
+    {
         $user = FriendsRules::uuid($user); $target = FriendsRules::uuid($target); $expected = FriendsRules::revision($expectedRevision);
         if ($user === $target || !in_array($action, FriendsRules::ACTIONS, true)) FriendsRules::invalid('Invalid social action');
         $pendingAction=in_array($action, ['accept', 'decline', 'cancel'], true);
         if (!$pendingAction&&$requestId!==null) FriendsRules::invalid('requestId belongs only to an exact pending decision');
         $request = $pendingAction ? FriendsRules::uuid($requestId) : null;
         $this->requireWriteScope();
-        $changed = $this->transaction(function () use ($action, $user, $target, $expected, $request) {
+        return $this->transaction(function () use ($action, $user, $target, $expected, $request, $notify) {
             $present = $this->players([$user, $target], true);
             if (!in_array($user, $present, true)) FriendsRules::missing();
             $a = $this->state($user, true); $b = $this->state($target, true);
@@ -183,14 +189,81 @@ class FriendsService implements FriendsBlockPolicy
             // A block-only target also needs a deletion anchor, while its public revision stays zero.
             if ($addsReference && !$b['exists'] && $b === $nextB) $this->anchor($target);
             $next = $this->save($user, $a, $nextA); $this->save($target, $b, $nextB);
-            if ($notice !== null) {
+            if ($notice !== null && $notify) {
                 $source = 'friends:' . $action . ':' . $notice;
                 $this->inbox->deliver($target, ['type' => 'friend_' . $action, 'reference' => $notice, 'textKey' => 'horizon.friends.' . $action,
                     'parameters' => ['userId' => $user], 'expiresAt' => InboxRules::instant($now + InboxRules::RETENTION)], $source, $now, $source);
             }
             return $next;
         });
-        return $this->view($user, $changed);
+    }
+    /**
+     * Steam friend match. $peers are players whose Steam ID is in the caller's own verified Steam friend
+     * list. With $autoFriends a pending request of a peer is accepted, because the peer's match already
+     * confirmed it from the other side, and every other peer gets a silent request without Inbox notice.
+     * Limits, blocks and revisions are those of change(). Nothing extra is stored.
+     *
+     * @return array states (peer => FRIEND, REQUEST_SENT, INCOMING, LIMIT_REACHED, BLOCKED_OR_UNAVAILABLE or NONE) and revision
+     */
+    public function steamMatch(string $user, array $peers, bool $autoFriends): array
+    {
+        $user = FriendsRules::uuid($user);
+        $actor = $this->state($user);
+        $blocked = $this->blockedPeers($user, $actor, $peers);
+        $states = []; $open = [];
+        foreach ($peers as $peer) {
+            if (isset($blocked[$peer])) $states[$peer] = 'BLOCKED_OR_UNAVAILABLE';
+            elseif (FriendsRules::has($actor['friends'], $peer)) $states[$peer] = 'FRIEND';
+            elseif (FriendsRules::has($actor['outgoing'], $peer)) $states[$peer] = 'REQUEST_SENT';
+            elseif (!$autoFriends && FriendsRules::has($actor['incoming'], $peer)) $states[$peer] = 'INCOMING';
+            else { $states[$peer] = 'NONE'; if ($autoFriends) $open[] = $peer; }
+        }
+        $settled = static function (array $actor, string $peer, string $action): ?string {
+            if (FriendsRules::has($actor['friends'], $peer)) return 'FRIEND';
+            if (FriendsRules::has($actor['outgoing'], $peer)) return 'REQUEST_SENT';
+            if ($action === 'accept' && !FriendsRules::has($actor['incoming'], $peer)) return 'NONE';
+            return null;
+        };
+        $attempt = function (string $peer, string $action) use (&$actor, $user, $settled): string {
+            for ($try = 0; $try < 2; $try++) {
+                $request = null;
+                if ($action === 'accept') foreach ($actor['incoming'] as $entry) if ($entry['userId'] === $peer) { $request = $entry['requestId']; break; }
+                try {
+                    // A silent request, the normal notice on acceptance.
+                    $actor = $this->commit($action, $user, $peer, $actor['revision'], $request, $action === 'accept');
+                    return $settled($actor, $peer, $action) ?? 'NONE';
+                } catch (FriendsFailure $error) {
+                    if (in_array($error->errorCode, ['FRIEND_LIMIT_REACHED', 'FRIEND_REQUEST_LIMIT_REACHED'], true)) return 'LIMIT_REACHED';
+                    if (in_array($error->errorCode, ['RELATIONSHIP_NOT_ALLOWED', 'PLAYER_NOT_FOUND'], true)) return 'BLOCKED_OR_UNAVAILABLE';
+                    if (!in_array($error->errorCode, ['REVISION_CONFLICT', 'FRIEND_REQUEST_NOT_FOUND'], true)) throw $error;
+                    $actor = $this->state($user);
+                    $state = $settled($actor, $peer, $action);
+                    if ($state !== null) return $state;
+                }
+            }
+            return $action === 'accept' ? 'INCOMING' : 'NONE';
+        };
+        // Accepts first: they complete pairs that both sides confirmed.
+        $accepts = array_values(array_filter($open, static function ($peer) use ($actor) { return FriendsRules::has($actor['incoming'], $peer); }));
+        $requests = array_values(array_diff($open, $accepts));
+        foreach ($accepts as $peer)
+            $states[$peer] = count($actor['friends']) >= $this->limits['maxFriends'] ? 'LIMIT_REACHED' : $attempt($peer, 'accept');
+        foreach ($requests as $peer)
+            $states[$peer] = count($actor['outgoing']) >= $this->limits['maxOutgoingRequests'] ? 'LIMIT_REACHED' : $attempt($peer, 'request');
+        return ['states' => $states, 'revision' => $actor['revision']];
+    }
+    /** Peers blocked in either direction: the caller's own list plus one read of the peers' lists per 200 peers. */
+    private function blockedPeers(string $user, array $actor, array $peers): array
+    {
+        $blocked = [];
+        foreach ($actor['blocked'] as $entry) $blocked[$entry['userId']] = true;
+        foreach (array_chunk(array_values($peers), 200) as $batch) {
+            $query = $this->pdo->prepare('SELECT user_id,blocked FROM friends_state WHERE user_id IN (' . implode(',', array_fill(0, count($batch), '?')) . ')');
+            $query->execute($batch);
+            foreach ($query->fetchAll() as $row) if (FriendsRules::has(FriendsStorage::field($row['blocked'], 'blocked'), $user)) $blocked[$row['user_id']] = true;
+            $query->closeCursor();
+        }
+        return $blocked;
     }
     /** ON DELETE SET NULL retains a retry anchor. At most50 bilateral/reverse peers per call. */
     public function cleanupDeletedPlayer(string $user): array
