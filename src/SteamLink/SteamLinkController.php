@@ -5,7 +5,7 @@ require_once __DIR__ . '/SteamAuthService.php';
 require_once __DIR__ . '/SteamFriendsMatchService.php';
 
 /**
- * HTTP glue of Steam Link: sign in and sign up with type STEAM (dispatched from
+ * HTTP glue of Steam Integration: sign in and sign up with type STEAM (dispatched from
  * UserManagementController), account link and Steam friend match.
  */
 class SteamLinkController

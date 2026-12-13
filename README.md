@@ -182,7 +182,7 @@ All endpoints are prefixed with `/api/v1/app`. Except for `/health`, all endpoin
 | POST | `/user-management/signup` | Create a new anonymous user (or Apple user via `appleIdentityToken`) |
 | POST | `/user-management/signin` | Sign in with anonymous token (or Apple via `appleIdentityToken`) |
 | POST | `/user-management/check-auth` | Verify session validity |
-| POST | `/user-management/link` | Link Steam to the signed in player (`type: STEAM`), see [Steam Link](#steam-link-self-hosted-setup) |
+| POST | `/user-management/link` | Link Steam to the signed in player (`type: STEAM`), see [Steam Integration](#steam-integration-self-hosted-setup) |
 | POST | `/steam/friends/match` | Steam friends who play this game (Bearer session) |
 
 ### Apple Sign-In (Public)
@@ -660,7 +660,7 @@ Error responses use `authStatus` for symmetry with horizOn BaaS:
 - **JWKS cache issues after Apple key rotation:** delete `.cache/apple-jwks.json`; the next request refetches it.
 - **Network restrictions:** the server needs outbound HTTPS to `appleid.apple.com` at least once every 24 hours. Stale cached keys are served as a fallback if the network is briefly unavailable.
 
-## Steam Link Self-Hosted Setup
+## Steam Integration Self-Hosted Setup
 
 Players sign in with Steam, a guest or Apple player links Steam and keeps its user ID, and the game
 finds the Steam friends who play. The SDKs pass a Steam Web API ticket that the game creates with
@@ -1147,7 +1147,7 @@ and the full `tests/test.sh` for authenticated HTTP/CLI isolation.
 
 Authenticated app REST routes are `GET /achievements?userId=&definitionVersion=`, `POST /achievements/unlock {userId,key}` and `POST /achievements/rewards/deliver {userId,keys:[...]}`. Each requires the matching player Bearer session. Opaque metadata versions include installation/player/catalogue/progress; locked hidden details remain absent until unlocked. A null definitions list keeps the matching client cache. GET never unlocks or delivers rewards. Realtime remains hosted-only.
 
-The local operator uses `php bin/achievements.php definitions`, `configure REVISION < definitions.json` and `player UUID`. `ACHIEVEMENTS_DEFINITIONS` (default250) and `ACHIEVEMENTS_LIFETIME_KEYS` (default500) are operator-configurable positive integers. Raising them works beyond the defaults. Lowering them preserves existing reads, archived keys and stable slots, while preventing further growth above the new limits. Definition fields are `key,name,description,imageUrl,hidden,active,mode,condition,rewards` and the optional `steamApiName` ([Steam Link](#4-achievements-on-steam)). Modes are `manual` and `statistic`, with `{statisticKey,threshold}` for the latter. Rewards contain up to eight unique positive value amounts in `{values:[{key,amount}]}`. Keys are24ASCII characters, name/description120/512UTF-8bytes, optional HTTP(S) URL2048UTF-16units and the whole catalogue1MiB. There is no Inbox-message size restriction on immediate achievement rewards.
+The local operator uses `php bin/achievements.php definitions`, `configure REVISION < definitions.json` and `player UUID`. `ACHIEVEMENTS_DEFINITIONS` (default250) and `ACHIEVEMENTS_LIFETIME_KEYS` (default500) are operator-configurable positive integers. Raising them works beyond the defaults. Lowering them preserves existing reads, archived keys and stable slots, while preventing further growth above the new limits. Definition fields are `key,name,description,imageUrl,hidden,active,mode,condition,rewards` and the optional `steamApiName` ([Steam Integration](#4-achievements-on-steam)). Modes are `manual` and `statistic`, with `{statisticKey,threshold}` for the latter. Rewards contain up to eight unique positive value amounts in `{values:[{key,amount}]}`. Keys are24ASCII characters, name/description120/512UTF-8bytes, optional HTTP(S) URL2048UTF-16units and the whole catalogue1MiB. There is no Inbox-message size restriction on immediate achievement rewards.
 
 Statistics, newly unlocked bits and all resulting value credits commit in one explicit connection-bound `SqlTransaction`. Failure rolls all of them back. Rewards are aggregated by value key and applied once without a duplicate Player Values receipt. An unlock stores no timestamp, pending payload or notification copy. The public progress remains compatible with `unlockedAt:null`, `rewardState:"complete"`, `inboxEntryId:null` and `pendingReward:null`. `/rewards/deliver` is a read-only compatibility status query. A manual retry checks the permanent bit before current definition policy. After an uncertain commit, retrying that original key cannot grant twice.
 

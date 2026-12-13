@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 /**
- * Steam Link on SQLite: Valve client parsing and error mapping through a stub transport, sign in,
+ * Steam Integration on SQLite: Valve client parsing and error mapping through a stub transport, sign in,
  * sign up, the link matrix, the unique Steam ID, friend match and Steam names of achievements.
  * No test reaches Valve: every Web API call goes to the stub below.
  */
@@ -95,7 +95,7 @@ ini_set('error_log', $log);
 try {
     $pdo = new PDO('sqlite:' . $target, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
     $pdo->exec('PRAGMA foreign_keys=ON');
-    // An installation from before Steam Link: the users table without the Steam columns.
+    // An installation from before Steam Integration: the users table without the Steam columns.
     $pdo->exec("CREATE TABLE users (id TEXT PRIMARY KEY, display_name TEXT NOT NULL, anonymous_token TEXT UNIQUE NOT NULL, session_token TEXT, session_expires_at TEXT, email TEXT, apple_user_id TEXT, is_private_relay_email INTEGER NOT NULL DEFAULT 0, avatar_id TEXT, frame_id TEXT, badges TEXT, unlocks TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
     $pdo->exec(file_get_contents(__DIR__ . '/../migrations/sqlite.sql'));
     Database::ensurePlayerValuesConfig($pdo); Database::ensureStatisticsConfig($pdo); Database::ensureInboxConfig($pdo); Database::ensureAchievementsConfig($pdo);
@@ -347,7 +347,7 @@ try {
     // --- Secret ---
     check(false, strpos((string)file_get_contents($log), KEY) !== false, 'The publisher key never reaches the log');
     check(true, filesize($log) > 0, 'Failures were logged');
-    echo "Steam Link: {$passed} checks passed\n";
+    echo "Steam Integration: {$passed} checks passed\n";
 } finally {
     @unlink($target); @unlink($target . '-wal'); @unlink($target . '-shm'); @unlink($log);
 }

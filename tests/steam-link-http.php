@@ -1,7 +1,7 @@
 <?php
 
 declare(strict_types=1);
-// Steam Link over HTTP against the integration suite server, which has no Steam configuration.
+// Steam Integration over HTTP against the integration suite server, which has no Steam configuration.
 // The Valve paths are covered by tests/steam-link.php with a stub transport.
 $base = $argv[1] ?? ''; $key = $argv[2] ?? ''; $database = $argv[3] ?? '';
 if (!preg_match('/^http:\/\/localhost:[0-9]{1,5}\/api\/v1\/app$/D', $base) || $key !== 'test-key-integration-12345' || $database !== './data/test_horizon_integration.db')
@@ -78,4 +78,4 @@ check(true, in_array('Retry-After: ' . $body['retryAfterSeconds'], $headers, tru
 [$status, $body] = callApi('GET', '/achievements?userId=' . $user, null, $session);
 check(200, $status, 'Achievements read');
 foreach ($body['definitions'] as $definition) check(true, array_key_exists('steamApiName', $definition), 'steamApiName present on ' . $definition['key']);
-echo "Steam Link HTTP: {$passed} checks passed\n";
+echo "Steam Integration HTTP: {$passed} checks passed\n";

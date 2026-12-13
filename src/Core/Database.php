@@ -128,7 +128,7 @@ class Database
             : array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
         foreach (['created_at_millis', 'last_login_millis'] as $column) if (!in_array($column, $columns, true))
             $pdo->exec('ALTER TABLE users ADD COLUMN ' . $column . ($mysql ? ' BIGINT NULL' : ' INTEGER'));
-        // Steam Link: the verified 64 bit Steam ID (17 digits) and the friend match interval gate.
+        // Steam Integration: the verified 64 bit Steam ID (17 digits) and the friend match interval gate.
         // Concurrent first requests after an upgrade may both add a column or the index: the loser
         // re-reads the schema and continues when the other request already added it.
         foreach (['steam_id' => $mysql ? 'VARCHAR(20) NULL' : 'TEXT', 'steam_friends_match_at' => $mysql ? 'BIGINT NULL' : 'INTEGER'] as $column => $type) {
