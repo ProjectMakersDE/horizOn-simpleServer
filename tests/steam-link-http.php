@@ -22,6 +22,17 @@ function callApi(string $method, string $path, $body = null, ?string $session = 
     return [(int)$match[1], json_decode($raw, true, 512, JSON_THROW_ON_ERROR), $responseHeaders];
 }
 
+/** POST of a literal JSON body, for shapes json_encode of a PHP array cannot produce. */
+function callApiRaw(string $path, string $json, string $session): array
+{
+    global $base, $key;
+    $options = ['method' => 'POST', 'header' => "X-API-Key: $key\r\nContent-Type: application/json\r\nAuthorization: Bearer $session", 'ignore_errors' => true, 'timeout' => 5, 'content' => $json];
+    $stream = fopen($base . $path, 'r', false, stream_context_create(['http' => $options]));
+    $raw = stream_get_contents($stream); $headers = stream_get_meta_data($stream)['wrapper_data'] ?? []; fclose($stream);
+    if (!preg_match('/^HTTP\/\S+ ([0-9]{3})/', $headers[0] ?? '', $match)) throw new RuntimeException('Fixture HTTP failure');
+    return [(int)$match[1], json_decode($raw, true, 512, JSON_THROW_ON_ERROR)];
+}
+
 [$status, $body] = callApi('POST', '/user-management/signin', ['type' => 'STEAM', 'steamTicket' => '14000000AB', 'createIfMissing' => true]);
 check([400, 'STEAM_NOT_CONFIGURED'], [$status, $body['authStatus']], 'Sign in without Steam configuration');
 [$status, $body] = callApi('POST', '/user-management/signin', ['type' => 'STEAM', 'steamTicket' => 'not hex']);
@@ -53,6 +64,11 @@ check([400, 'STEAM_NOT_LINKED'], [$status, $body['code']], 'Match needs a linked
 // A Steam ID written directly, as a successful link would: the interval gate over HTTP.
 $pdo = new PDO('sqlite:' . $database, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $pdo->prepare('UPDATE users SET steam_id = ? WHERE id = ?')->execute(['76561198000000099', $user]);
+[$status, $body] = callApi('POST', '/steam/friends/match', ['userId' => $user, 'steamIds' => ['0' => '76561198000000001', '1' => '76561198000000002', 'x' => '76561198000000003']], $session);
+check([400, 'INVALID_REQUEST'], [$status, $body['code']], 'A JSON object is no Steam ID list');
+$objectBody = '{"userId":"' . $user . '","steamIds":{"0":"76561198000000001"}}';
+[$status, $body] = callApiRaw('/steam/friends/match', $objectBody, $session);
+check([400, 'INVALID_REQUEST'], [$status, $body['code']], 'An object with list keys is no Steam ID list');
 [$status, $body] = callApi('POST', '/steam/friends/match', ['userId' => $user, 'steamIds' => ['76561198000000001']], $session);
 check([200, [], false], [$status, $body['matches'], $body['autoFriends']], 'Match with no known player');
 [$status, $body, $headers] = callApi('POST', '/steam/friends/match', ['userId' => $user, 'steamIds' => ['76561198000000001']], $session);

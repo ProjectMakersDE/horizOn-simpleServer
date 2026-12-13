@@ -12,6 +12,43 @@ require_once __DIR__ . '/../src/SteamLink/SteamAuthService.php';
 require_once __DIR__ . '/../src/SteamLink/SteamFriendsMatchService.php';
 require_once __DIR__ . '/../src/Achievements/AchievementService.php';
 require_once __DIR__ . '/../src/Inbox/InboxService.php';
+require_once __DIR__ . '/../src/UserManagement/UserManagementController.php';
+
+/** Runs a hook once when a matching statement is prepared, and can fake a stale schema read or a lost index race. */
+class SteamProbePDO extends PDO
+{
+    public ?string $hookOn = null;
+    /** @var callable|null */
+    public $hook = null;
+    public bool $staleColumns = false;
+    public bool $failIndex = false;
+    #[\ReturnTypeWillChange]
+    public function prepare($sql, $options = [])
+    {
+        if ($this->hook !== null && $this->hookOn !== null && strpos($sql, $this->hookOn) === 0) { $hook = $this->hook; $this->hook = null; $hook(); }
+        return parent::prepare($sql, $options);
+    }
+    #[\ReturnTypeWillChange]
+    public function query($sql, ...$args)
+    {
+        // A request that read the schema before a concurrent request added the Steam columns.
+        if ($this->staleColumns && $sql === 'PRAGMA table_info(users)') {
+            $this->staleColumns = false;
+            return parent::query("SELECT name FROM pragma_table_info('users') WHERE name NOT IN ('steam_id','steam_friends_match_at')");
+        }
+        return parent::query($sql, ...$args);
+    }
+    #[\ReturnTypeWillChange]
+    public function exec($sql)
+    {
+        // The index statement of a request that lost the race to a concurrent one (MySQL error 1061).
+        if ($this->failIndex && strpos($sql, 'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_steam_id') === 0) {
+            $this->failIndex = false;
+            throw new PDOException("Duplicate key name 'idx_users_steam_id'");
+        }
+        return parent::exec($sql);
+    }
+}
 
 $passed = 0;
 function check($expected, $actual, string $label): void { global $passed; if ($expected !== $actual) throw new RuntimeException($label . ': expected ' . json_encode($expected) . ', got ' . json_encode($actual)); $passed++; }
@@ -29,8 +66,9 @@ const S4 = '76561198000000004'; const S5 = '76561198000000005'; const S6 = '7656
 
 // Stub of partner.steam-api.com. Ticket AA0n verifies Steam ID S n. Envelopes as horizOn-Server's
 // SteamWebApiClient.kt accepts them (Valve documents no envelope, checked 2026-12-13).
-$calls = [];
-$transport = static function (string $url, int $connectMs, int $readMs) use (&$calls): ?array {
+$calls = []; $duringValve = null;
+$transport = static function (string $url, int $connectMs, int $readMs) use (&$calls, &$duringValve): ?array {
+    if ($duringValve !== null) { $hook = $duringValve; $duringValve = null; $hook(); }
     $parts = parse_url($url); parse_str($parts['query'] ?? '', $query); $calls[] = ['path' => $parts['path'], 'query' => $query, 'connect' => $connectMs, 'read' => $readMs];
     if ($parts['scheme'] . '://' . $parts['host'] !== SteamWebApi::BASE_URL) throw new RuntimeException('Unexpected host');
     if ($parts['path'] === '/ISteamUser/CheckAppOwnership/v4/')
@@ -242,6 +280,69 @@ try {
     check([['killer'], ['ACH_KILL']], [$report['newlyUnlocked'], $report['newlyUnlockedSteamApiNames']], 'Statistic unlock names the Steam achievement');
     $report = $achievements->report($userA, ($now++) . ':' . Database::uuid(), [['key' => 'kills', 'value' => 1]]);
     check([[], []], [$report['newlyUnlocked'], $report['newlyUnlockedSteamApiNames']], 'Statistic without new unlock');
+
+    // --- Review fixes of PR 35 ---
+    $probe = static function () use ($target): SteamProbePDO {
+        $connection = new SteamProbePDO('sqlite:' . $target, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+        $connection->exec('PRAGMA foreign_keys=ON'); return $connection;
+    };
+    // 1. A sign in elsewhere during the Valve call replaces the session: the old session must not link.
+    $raced = Database::uuid(); $racedToken = bin2hex(random_bytes(16)); $racedSession = bin2hex(random_bytes(32));
+    $insert->execute([$raced, 'Raced', $racedToken, $racedSession, gmdate('Y-m-d\TH:i:s', time() + 3600), null, Database::now()]);
+    $duringValve = static function () use ($pdo, $raced) { $pdo->prepare('UPDATE users SET session_token = ? WHERE id = ?')->execute([bin2hex(random_bytes(32)), $raced]); };
+    $result = $service->link(['type' => 'STEAM', 'userId' => $raced, 'sessionToken' => $racedSession, 'steamTicket' => 'AA03']);
+    check([401, 'INVALID_CREDENTIALS'], [$result['status'], $result['body']['authStatus']], 'A session replaced during the Valve call cannot link');
+    $row = $pdo->query("SELECT steam_id, anonymous_token FROM users WHERE id='" . $raced . "'")->fetch();
+    check([null, $racedToken], [$row['steam_id'], $row['anonymous_token']], 'The refused link changed nothing');
+
+    // 2. An anonymous sign in that read the guest before a Steam link must not open the Steam player.
+    $session = UserManagementController::issueAnonymousSession($pdo, $raced, $racedToken);
+    check(64, strlen((string)$session), 'A guest token still opens its guest');
+    $result = $service->link(['type' => 'STEAM', 'userId' => $raced, 'sessionToken' => $session, 'steamTicket' => 'AA03']);
+    check([200, S3], [$result['status'], $result['body']['steamId']], 'Link after the guest sign in');
+    check(null, UserManagementController::issueAnonymousSession($pdo, $raced, $racedToken), 'The old guest token issues no session after the link');
+    check($session, $pdo->query("SELECT session_token FROM users WHERE id='" . $raced . "'")->fetchColumn(), 'The Steam player keeps its session');
+
+    // 3. The peer's match sends its request between our read and our write: accept it, never cross it.
+    $peerConnection = $probe();
+    $peerFriends = new FriendsService($peerConnection, $clock);
+    $peerConnection->hookOn = 'SELECT user_id,blocked FROM friends_state';
+    $peerConnection->hook = static function () use ($friends, $apple, $raced) { $friends->change('request', $apple, $raced, $friends->get($apple)['revision']); };
+    $result = (new SteamFriendsMatchService($peerConnection, $peerFriends, 5, 600, true, $clock))->match($raced, [S6]);
+    check([[S6, 'FRIEND']], array_map(static function ($m) { return [$m['steamId'], $m['state']]; }, $result['matches']), 'A concurrent request is accepted');
+    $pair = [$friends->get($raced), $friends->get($apple)];
+    check([[$apple], [$raced], [], [], [], []], [array_column($pair[0]['friends'], 'userId'), array_column($pair[1]['friends'], 'userId'),
+        $pair[0]['incoming'], $pair[0]['outgoing'], $pair[1]['incoming'], $pair[1]['outgoing']], 'No crossed pending requests remain');
+
+    // 4. Concurrent first requests after an upgrade: the loser of the column and index race continues.
+    $upgrade = $probe(); $upgrade->staleColumns = true; $upgrade->failIndex = true;
+    Database::ensureUserActivityColumns($upgrade);
+    check([false, false], [$upgrade->staleColumns, $upgrade->failIndex], 'Both races were exercised and survived');
+    $broken = $probe(); $broken->failIndex = true; $broken->exec('DROP INDEX idx_users_steam_id');
+    try { Database::ensureUserActivityColumns($broken); throw new LogicException('A missing unique index was accepted'); }
+    catch (PDOException $error) { check(true, strpos($error->getMessage(), 'idx_users_steam_id') !== false, 'A real index failure still fails'); }
+    Database::ensureUserActivityColumns($pdo);
+
+    // 5. MySQL answers DATETIME with a space, SQLite keeps the T.
+    check(false, Database::sessionExpired('2026-12-13 23:00:00', '2026-12-13T01:00:00'), 'MySQL DATETIME later the same day is valid');
+    check(true, Database::sessionExpired('2026-12-13 00:30:00', '2026-12-13T01:00:00'), 'MySQL DATETIME earlier the same day is expired');
+    check([false, true, false], [Database::sessionExpired('2026-12-13T23:00:00', '2026-12-13T01:00:00'),
+        Database::sessionExpired('2026-12-12T23:00:00', '2026-12-13T01:00:00'), Database::sessionExpired(null)], 'SQLite format and no expiry');
+    $mysqlStyle = Database::uuid(); $mysqlSession = bin2hex(random_bytes(32));
+    $insert->execute([$mysqlStyle, 'MySQL', bin2hex(random_bytes(16)), $mysqlSession, gmdate('Y-m-d H:i:s', time() + 60), null, Database::now()]);
+    $result = $service->link(['type' => 'STEAM', 'userId' => $mysqlStyle, 'sessionToken' => $mysqlSession, 'steamTicket' => 'ABCD']);
+    check([401, 'INVALID_STEAM_TICKET'], [$result['status'], $result['body']['authStatus']], 'A space separated expiry passes the session check');
+
+    // 6. Display names without mbstring: cut by UTF-8 characters, never inside one.
+    check(str_repeat('é', 30), SteamAuthService::playerName(str_repeat('é', 40)), 'Multibyte name cut to 30 characters');
+    check('Zoë 🎮', SteamAuthService::playerName(' Zoë 🎮 '), 'Short multibyte name kept');
+    check(SteamAuthService::DEFAULT_NAME, SteamAuthService::playerName("\xff\xfe"), 'Invalid UTF-8 falls back');
+    check(false, strpos(file_get_contents(__DIR__ . '/../src/SteamLink/SteamAuthService.php'), 'mb_') !== false, 'No mbstring call');
+
+    // 7. A JSON object is no Steam ID list (the controller passes it undecoded as stdClass).
+    $now += 700000;
+    reject('INVALID_REQUEST', static function () use ($match, $userA) { $match->match($userA, (object)['0' => S2]); });
+    check(1, count($match->match($userA, [S2])['matches']), 'The rejected object did not use up the interval');
 
     // --- Secret ---
     check(false, strpos((string)file_get_contents($log), KEY) !== false, 'The publisher key never reaches the log');

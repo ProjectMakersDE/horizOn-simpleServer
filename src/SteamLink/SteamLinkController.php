@@ -60,7 +60,8 @@ class SteamLinkController
         try {
             $user = FriendsRules::uuid($request->body('userId'));
             Auth::requirePlayerSession($request, $user);
-            Response::json(SteamFriendsMatchService::fromConfig(Database::connect())->match($user, $request->body('steamIds')));
+            // Read without assoc decoding: a JSON object {"0":"..."} must not pass as a list.
+            Response::json(SteamFriendsMatchService::fromConfig(Database::connect())->match($user, $request->objectBody('steamIds')));
         } catch (SteamFriendsMatchRateLimited $failure) {
             header('Retry-After: ' . $failure->retryAfterSeconds);
             Response::json(['code' => $failure->errorCode, 'message' => $failure->getMessage(), 'retryAfterSeconds' => $failure->retryAfterSeconds], $failure->status);

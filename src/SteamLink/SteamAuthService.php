@@ -151,15 +151,18 @@ class SteamAuthService
         }
 
         $guest = $user['apple_user_id'] === null;
+        // The session is checked again in the same statement: a sign in elsewhere during the Valve
+        // call replaced it, and the old session must not link.
+        $session = ' AND session_token = ? AND (session_expires_at IS NULL OR session_expires_at >= ?)';
         try {
             if ($guest) {
                 // The guest token stops working: the column is NOT NULL UNIQUE, so it gets a placeholder
                 // that the anonymous sign in can never be sent, like Apple players.
-                $update = $this->pdo->prepare('UPDATE users SET steam_id = ?, anonymous_token = ? WHERE id = ? AND steam_id IS NULL');
-                $update->execute([$steamId, 'steam:' . bin2hex(random_bytes(16)), $user['id']]);
+                $update = $this->pdo->prepare('UPDATE users SET steam_id = ?, anonymous_token = ? WHERE id = ? AND steam_id IS NULL' . $session);
+                $update->execute([$steamId, 'steam:' . bin2hex(random_bytes(16)), $user['id'], $sessionToken, Database::now()]);
             } else {
-                $update = $this->pdo->prepare('UPDATE users SET steam_id = ? WHERE id = ? AND steam_id IS NULL');
-                $update->execute([$steamId, $user['id']]);
+                $update = $this->pdo->prepare('UPDATE users SET steam_id = ? WHERE id = ? AND steam_id IS NULL' . $session);
+                $update->execute([$steamId, $user['id'], $sessionToken, Database::now()]);
             }
         } catch (PDOException $error) {
             if (self::isUniqueViolation($error)) {
@@ -168,8 +171,11 @@ class SteamAuthService
             throw $error;
         }
         if ($update->rowCount() !== 1) {
-            // A parallel link of this player won.
-            return $this->linkFailure('PROVIDER_ALREADY_SET', 'This sign-in method is already set on the account', $user['id']);
+            $current = $this->sessionUser($user['id'], $sessionToken);
+            return $current !== null && $current['steam_id'] !== null
+                // A parallel link of this player won.
+                ? $this->linkFailure('PROVIDER_ALREADY_SET', 'This sign-in method is already set on the account', $user['id'])
+                : $this->linkFailure('INVALID_CREDENTIALS', 'Invalid or expired session token');
         }
 
         return ['status' => 200, 'body' => [
@@ -202,7 +208,7 @@ class SteamAuthService
         if ($row === false || $row['session_token'] === null || !hash_equals((string)$row['session_token'], $sessionToken)) {
             return null;
         }
-        if ($row['session_expires_at'] !== null && $row['session_expires_at'] < Database::now()) {
+        if (Database::sessionExpired($row['session_expires_at'])) {
             return null;
         }
         return $row;
@@ -232,10 +238,11 @@ class SteamAuthService
     public static function playerName($displayName): string
     {
         $name = is_string($displayName) ? trim($displayName) : '';
-        if ($name === '' || !preg_match('//u', $name)) {
+        // PCRE in UTF-8 mode instead of mbstring, which this server does not require.
+        if ($name === '' || !preg_match('/^.{1,' . self::NAME_LENGTH . '}/us', $name, $match)) {
             return self::DEFAULT_NAME;
         }
-        return mb_substr($name, 0, self::NAME_LENGTH);
+        return $match[0];
     }
 
     /** 30 days, the session of the anonymous and Apple sign in. */

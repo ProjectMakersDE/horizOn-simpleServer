@@ -226,6 +226,8 @@ class FriendsService implements FriendsBlockPolicy
         };
         $attempt = function (string $peer, string $action) use (&$actor, $user, $settled): string {
             for ($try = 0; $try < 2; $try++) {
+                // The peer's own match may have sent its request meanwhile: accept it instead of crossing it.
+                if (FriendsRules::has($actor['incoming'], $peer)) $action = 'accept';
                 $request = null;
                 if ($action === 'accept') foreach ($actor['incoming'] as $entry) if ($entry['userId'] === $peer) { $request = $entry['requestId']; break; }
                 try {
