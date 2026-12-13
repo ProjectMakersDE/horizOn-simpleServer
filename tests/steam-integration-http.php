@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 // Steam Integration over HTTP against the integration suite server, which has no Steam configuration.
-// The Valve paths are covered by tests/steam-link.php with a stub transport.
+// The Valve paths are covered by tests/steam-integration.php with a stub transport.
 $base = $argv[1] ?? ''; $key = $argv[2] ?? ''; $database = $argv[3] ?? '';
 if (!preg_match('/^http:\/\/localhost:[0-9]{1,5}\/api\/v1\/app$/D', $base) || $key !== 'test-key-integration-12345' || $database !== './data/test_horizon_integration.db')
     throw new RuntimeException('Only the integration suite loopback fixture is permitted');

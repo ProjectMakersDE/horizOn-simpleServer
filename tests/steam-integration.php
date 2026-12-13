@@ -8,8 +8,8 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/../src/Core/Config.php';
 require_once __DIR__ . '/../src/Core/Database.php';
-require_once __DIR__ . '/../src/SteamLink/SteamAuthService.php';
-require_once __DIR__ . '/../src/SteamLink/SteamFriendsMatchService.php';
+require_once __DIR__ . '/../src/SteamIntegration/SteamAuthService.php';
+require_once __DIR__ . '/../src/SteamIntegration/SteamFriendsMatchService.php';
 require_once __DIR__ . '/../src/Achievements/AchievementService.php';
 require_once __DIR__ . '/../src/Inbox/InboxService.php';
 require_once __DIR__ . '/../src/UserManagement/UserManagementController.php';
@@ -295,7 +295,7 @@ try {
     $row = $pdo->query("SELECT steam_id, anonymous_token FROM users WHERE id='" . $raced . "'")->fetch();
     check([null, $racedToken], [$row['steam_id'], $row['anonymous_token']], 'The refused link changed nothing');
 
-    // 2. An anonymous sign in that read the guest before a Steam link must not open the Steam player.
+    // 2. An anonymous sign in that read the guest before Steam was linked must not open the Steam player.
     $session = UserManagementController::issueAnonymousSession($pdo, $raced, $racedToken);
     check(64, strlen((string)$session), 'A guest token still opens its guest');
     $result = $service->link(['type' => 'STEAM', 'userId' => $raced, 'sessionToken' => $session, 'steamTicket' => 'AA03']);
@@ -337,7 +337,7 @@ try {
     check(str_repeat('é', 30), SteamAuthService::playerName(str_repeat('é', 40)), 'Multibyte name cut to 30 characters');
     check('Zoë 🎮', SteamAuthService::playerName(' Zoë 🎮 '), 'Short multibyte name kept');
     check(SteamAuthService::DEFAULT_NAME, SteamAuthService::playerName("\xff\xfe"), 'Invalid UTF-8 falls back');
-    check(false, strpos(file_get_contents(__DIR__ . '/../src/SteamLink/SteamAuthService.php'), 'mb_') !== false, 'No mbstring call');
+    check(false, strpos(file_get_contents(__DIR__ . '/../src/SteamIntegration/SteamAuthService.php'), 'mb_') !== false, 'No mbstring call');
 
     // 7. A JSON object is no Steam ID list (the controller passes it undecoded as stdClass).
     $now += 700000;

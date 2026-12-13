@@ -7,7 +7,7 @@ class UserManagementController
     public static function signup(Request $request): void
     {
         if ($request->body('type') === 'STEAM') {
-            SteamLinkController::signUp($request);
+            SteamIntegrationController::signUp($request);
             return;
         }
 
@@ -96,7 +96,7 @@ class UserManagementController
     public static function signin(Request $request): void
     {
         if ($request->body('type') === 'STEAM') {
-            SteamLinkController::signIn($request);
+            SteamIntegrationController::signIn($request);
             return;
         }
 
@@ -166,7 +166,7 @@ class UserManagementController
 
         $sessionToken = self::issueAnonymousSession($pdo, $user['id'], $anonymousToken);
         if ($sessionToken === null) {
-            // A Steam link replaced the guest token between the read and the session write.
+            // Linking Steam replaced the guest token between the read and the session write.
             Response::json([
                 'userId' => null,
                 'username' => null,
