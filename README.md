@@ -16,6 +16,7 @@ Built for indie game developers and small studios who want full control over the
 
 - Anonymous user authentication with session management
 - Apple Sign-In (iOS / Web) with local JWT verification and JWKS caching
+- Steam sign in, linking Steam to a guest or Apple player, Steam friend matching and Steam names on achievements
 - Global leaderboards (submit, top, rank, around)
 - Cloud save data (up to 300 KB per user on simpleServer, horizOn Cloud limits depend on the plan, see https://horizon.pm/pricing)
 - Remote configuration key-value store with wildcard filtering
@@ -47,7 +48,8 @@ This table compares the self-hosted Simple Server with the fully managed [horizO
 | Email / password auth | :x: | :white_check_mark: |
 | Google Sign-In (OAuth) | :x: | :white_check_mark: |
 | Apple Sign-In | :white_check_mark: | :white_check_mark: |
-| Account linking (multiple auth methods) | :x: | :white_check_mark: |
+| Steam sign in | :white_check_mark: | :white_check_mark: |
+| Account linking (multiple auth methods) | Steam only | :white_check_mark: |
 | Email verification & password reset | :x: | :white_check_mark: |
 | **Leaderboards** | | |
 | Submit, top, rank, around | :white_check_mark: | :white_check_mark: |
@@ -180,6 +182,8 @@ All endpoints are prefixed with `/api/v1/app`. Except for `/health`, all endpoin
 | POST | `/user-management/signup` | Create a new anonymous user (or Apple user via `appleIdentityToken`) |
 | POST | `/user-management/signin` | Sign in with anonymous token (or Apple via `appleIdentityToken`) |
 | POST | `/user-management/check-auth` | Verify session validity |
+| POST | `/user-management/link` | Link Steam to the signed in player (`type: STEAM`), see [Steam Link](#steam-link-self-hosted-setup) |
+| POST | `/steam/friends/match` | Steam friends who play this game (Bearer session) |
 
 ### Apple Sign-In (Public)
 
@@ -656,6 +660,87 @@ Error responses use `authStatus` for symmetry with horizOn BaaS:
 - **JWKS cache issues after Apple key rotation:** delete `.cache/apple-jwks.json`; the next request refetches it.
 - **Network restrictions:** the server needs outbound HTTPS to `appleid.apple.com` at least once every 24 hours. Stale cached keys are served as a fallback if the network is briefly unavailable.
 
+## Steam Link Self-Hosted Setup
+
+Players sign in with Steam, a guest or Apple player links Steam and keeps its user ID, and the game
+finds the Steam friends who play. The SDKs pass a Steam Web API ticket that the game creates with
+its own Steam library (`GetAuthTicketForWebApi("horizon")`). This server checks the ticket at Valve.
+The contract is the one of horizOn Cloud.
+
+### 1. Configure `.env`
+
+```env
+STEAM_APP_ID=480
+# Publisher Web API key (Steamworks, Users & Permissions, Manage Groups). A secret: never commit it.
+STEAM_WEB_API_KEY=
+STEAM_IDENTITY=horizon
+STEAM_REQUIRE_OWNERSHIP=false
+STEAM_AUTO_FRIENDS=false
+```
+
+Steam is on when `STEAM_APP_ID` and a 32 character `STEAM_WEB_API_KEY` are set. It must be the
+publisher key: the user key of a Steam account cannot call the partner API. The key is sent only to
+`partner.steam-api.com`, never logged and never part of an answer. `STEAM_IDENTITY` must match the
+identity the game passes to `GetAuthTicketForWebApi`. The SDKs use `horizon`, so keep the default.
+The server needs outbound HTTPS to `partner.steam-api.com`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `STEAM_REQUIRE_OWNERSHIP` | `false` | Also check `ISteamUser/CheckAppOwnership` and answer `STEAM_NOT_OWNED` for a Steam account without the game |
+| `STEAM_AUTO_FRIENDS` | `false` | A friend match sends silent friend requests, and accepts them when the other player's match confirms the pair |
+| `STEAM_API_CONNECT_TIMEOUT_MS` / `STEAM_API_READ_TIMEOUT_MS` | 3000 / 5000 | Valve timeouts. A sign in waits at most their sum |
+| `STEAM_FRIENDS_MATCH_MAX_IDS` | 2000 | Steam IDs per match call |
+| `STEAM_FRIENDS_MATCH_INTERVAL_SECONDS` | 600 | One match call per player and interval |
+
+### 2. Sign in, sign up and link
+
+`POST /user-management/signin` with `{"type":"STEAM","steamTicket":"14000000...","createIfMissing":true,"displayName":"Persona"}`
+signs in the player of this Steam ID and creates it when `createIfMissing` is true. The answer adds
+`created` and `steamId`. `displayName` is used only when the player is created, cut to 30 characters,
+else `Steam Player`. `POST /user-management/signup` with type `STEAM` always creates, or answers
+`USER_ALREADY_EXISTS` (409).
+
+`POST /user-management/link` with `{"type":"STEAM","userId":"...","sessionToken":"...","steamTicket":"..."}`
+adds Steam to the signed in player. A guest becomes a Steam player with the same user ID and its
+anonymous token stops working. An Apple player keeps Apple. Linking `EMAIL`, `GOOGLE` or `APPLE`
+answers `501 NOT_SUPPORTED`: this server has no email or Google sign in.
+
+| `authStatus` | HTTP | When |
+|---|---|---|
+| `INVALID_STEAM_TICKET` | 401 | Valve rejects the ticket, the identity or App ID do not match, or the ticket is not 1 to 4096 hex characters |
+| `STEAM_NOT_CONFIGURED` | 400 | No valid `STEAM_APP_ID` or `STEAM_WEB_API_KEY`, or Valve refused the key |
+| `STEAM_NOT_OWNED` | 403 | `STEAM_REQUIRE_OWNERSHIP=true` and the account does not own the game |
+| `STEAM_UNAVAILABLE` | 503 | Valve timeout, 5xx, network error or an unreadable answer. Nothing is created |
+| `USER_NOT_FOUND` | 404 | Sign in without `createIfMissing` and no player has this Steam ID |
+| `PROVIDER_ALREADY_SET` | 409 | Link: the player already has a Steam ID |
+| `PROVIDER_ALREADY_LINKED` | 409 | Link: another player has this Steam ID |
+| `INVALID_CREDENTIALS` | 401 | Link: missing, wrong or expired session token |
+
+One Steam ID belongs to at most one player, enforced by the unique index `idx_users_steam_id`. The
+column is added on the first request after the upgrade. Deleting a player row frees its Steam ID.
+
+### 3. Steam friend match
+
+`POST /steam/friends/match` with `{"userId":"...","steamIds":["76561198000000001"]}` and the player's
+Bearer session answers the players of this server among the given Steam IDs:
+`{"matches":[{"steamId","userId","display","state"}],"autoFriends":false,"friendsRevision":3}`.
+`state` is `FRIEND`, `REQUEST_SENT`, `INCOMING`, `LIMIT_REACHED`, `BLOCKED_OR_UNAVAILABLE` or `NONE`.
+Friend limits, blocks and revisions are those of Friends. A silent request sends no Inbox notice, the
+acceptance sends the normal one. Errors use the Friends body: `STEAM_NOT_LINKED` (400),
+`INVALID_REQUEST` (400), `SESSION_REQUIRED` (401) and `RATE_LIMITED` (429 with `retryAfterSeconds`
+and `Retry-After`). The interval is stored per player in `users.steam_friends_match_at` (8 bytes),
+because PHP keeps no memory between requests.
+
+### 4. Achievements on Steam
+
+An achievement definition takes an optional `steamApiName` (`^[A-Za-z0-9_]{1,128}$`, unique in the
+catalogue, else `STEAM_API_NAME_DUPLICATE`). Definitions in `GET /achievements` carry it, `null` when
+not set. Unlock and statistic answers add `newlyUnlockedSteamApiNames` next to `newlyUnlocked`. The
+game sets these achievements on Steam itself. This server makes no Steam call for achievements.
+
+Not in this server: the dashboard Steam settings and the key test of horizOn Cloud (configuration is
+`.env`), and Steam settings per API key (one installation is one game).
+
 ## Deployment
 
 ### PHP Built-in Server (Development)
@@ -819,6 +904,7 @@ horizOn-simpleServer/
 │   ├── News/
 │   ├── PlayerProfile/
 │   ├── RemoteConfig/
+│   ├── SteamLink/            # Steam sign in, link, friend match, Valve Web API client
 │   ├── UserFeedback/
 │   ├── UserLogs/
 │   └── UserManagement/
@@ -1061,7 +1147,7 @@ and the full `tests/test.sh` for authenticated HTTP/CLI isolation.
 
 Authenticated app REST routes are `GET /achievements?userId=&definitionVersion=`, `POST /achievements/unlock {userId,key}` and `POST /achievements/rewards/deliver {userId,keys:[...]}`. Each requires the matching player Bearer session. Opaque metadata versions include installation/player/catalogue/progress; locked hidden details remain absent until unlocked. A null definitions list keeps the matching client cache. GET never unlocks or delivers rewards. Realtime remains hosted-only.
 
-The local operator uses `php bin/achievements.php definitions`, `configure REVISION < definitions.json` and `player UUID`. `ACHIEVEMENTS_DEFINITIONS` (default250) and `ACHIEVEMENTS_LIFETIME_KEYS` (default500) are operator-configurable positive integers. Raising them works beyond the defaults. Lowering them preserves existing reads, archived keys and stable slots, while preventing further growth above the new limits. Definition fields are `key,name,description,imageUrl,hidden,active,mode,condition,rewards`. Modes are `manual` and `statistic`, with `{statisticKey,threshold}` for the latter. Rewards contain up to eight unique positive value amounts in `{values:[{key,amount}]}`. Keys are24ASCII characters, name/description120/512UTF-8bytes, optional HTTP(S) URL2048UTF-16units and the whole catalogue1MiB. There is no Inbox-message size restriction on immediate achievement rewards.
+The local operator uses `php bin/achievements.php definitions`, `configure REVISION < definitions.json` and `player UUID`. `ACHIEVEMENTS_DEFINITIONS` (default250) and `ACHIEVEMENTS_LIFETIME_KEYS` (default500) are operator-configurable positive integers. Raising them works beyond the defaults. Lowering them preserves existing reads, archived keys and stable slots, while preventing further growth above the new limits. Definition fields are `key,name,description,imageUrl,hidden,active,mode,condition,rewards` and the optional `steamApiName` ([Steam Link](#4-achievements-on-steam)). Modes are `manual` and `statistic`, with `{statisticKey,threshold}` for the latter. Rewards contain up to eight unique positive value amounts in `{values:[{key,amount}]}`. Keys are24ASCII characters, name/description120/512UTF-8bytes, optional HTTP(S) URL2048UTF-16units and the whole catalogue1MiB. There is no Inbox-message size restriction on immediate achievement rewards.
 
 Statistics, newly unlocked bits and all resulting value credits commit in one explicit connection-bound `SqlTransaction`. Failure rolls all of them back. Rewards are aggregated by value key and applied once without a duplicate Player Values receipt. An unlock stores no timestamp, pending payload or notification copy. The public progress remains compatible with `unlockedAt:null`, `rewardState:"complete"`, `inboxEntryId:null` and `pendingReward:null`. `/rewards/deliver` is a read-only compatibility status query. A manual retry checks the permanent bit before current definition policy. After an uncertain commit, retrying that original key cannot grant twice.
 

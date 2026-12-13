@@ -18,8 +18,11 @@ CREATE TABLE IF NOT EXISTS users (
     unlocks TEXT NULL,
     created_at_millis BIGINT NULL,
     last_login_millis BIGINT NULL,
+    steam_id VARCHAR(20) NULL,
+    steam_friends_match_at BIGINT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_users_apple_user_id (apple_user_id)
+    INDEX idx_users_apple_user_id (apple_user_id),
+    UNIQUE INDEX idx_users_steam_id (steam_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS achievement_state (

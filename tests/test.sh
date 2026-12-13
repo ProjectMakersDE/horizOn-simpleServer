@@ -1104,6 +1104,10 @@ if php tests/friends.php; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); fi
 if php tests/friends-compact.php; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); fi
 if php tests/friends-migration.php; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); fi
 
+# ---- Steam Link: Valve stub, link matrix, friend match and achievement names; HTTP without Steam config ----
+if php tests/steam-link.php; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); fi
+if php tests/steam-link-http.php "$BASE_URL" "$API_KEY" ./data/test_horizon_integration.db; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); fi
+
 # ---- Groups: real player REST plus separate-connection SQL/cleanup regressions ----
 if php tests/groups-http.php "$BASE_URL" "$API_KEY" "$USER_ID" "$SESSION_TOKEN"; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); fi
 if php tests/groups.php; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); fi

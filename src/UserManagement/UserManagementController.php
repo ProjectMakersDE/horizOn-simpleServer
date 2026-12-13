@@ -6,6 +6,11 @@ class UserManagementController
 {
     public static function signup(Request $request): void
     {
+        if ($request->body('type') === 'STEAM') {
+            SteamLinkController::signUp($request);
+            return;
+        }
+
         // --- Apple Sign-In path ---
         $appleToken = (string)$request->body('appleIdentityToken', '');
         if ($appleToken !== '') {
@@ -56,7 +61,7 @@ class UserManagementController
         $username = $request->body('username', '');
 
         if ($type !== 'ANONYMOUS') {
-            Response::badRequest('Only ANONYMOUS signup is supported by this server (or provide appleIdentityToken)');
+            Response::badRequest('Only ANONYMOUS and STEAM signup are supported by this server (or provide appleIdentityToken)');
             return;
         }
 
@@ -90,6 +95,11 @@ class UserManagementController
 
     public static function signin(Request $request): void
     {
+        if ($request->body('type') === 'STEAM') {
+            SteamLinkController::signIn($request);
+            return;
+        }
+
         // --- Apple Sign-In path ---
         $appleToken = (string)$request->body('appleIdentityToken', '');
         if ($appleToken !== '') {
@@ -128,7 +138,7 @@ class UserManagementController
         $anonymousToken = $request->body('anonymousToken', '');
 
         if ($type !== 'ANONYMOUS') {
-            Response::badRequest('Only ANONYMOUS signin is supported by this server (or provide appleIdentityToken)');
+            Response::badRequest('Only ANONYMOUS and STEAM signin are supported by this server (or provide appleIdentityToken)');
             return;
         }
 
@@ -154,13 +164,19 @@ class UserManagementController
             return;
         }
 
-        // Generate session token
-        $sessionToken = bin2hex(random_bytes(32)); // 64 char hex token
-        $expiresAt = gmdate('Y-m-d\TH:i:s', time() + 86400 * 30); // 30 days
-
-        $loginMillis = Database::nowMillis();
-        $stmt = $pdo->prepare('UPDATE users SET session_token = ?, session_expires_at = ?, last_login_millis = CASE WHEN last_login_millis IS NULL OR last_login_millis < ? THEN ? ELSE last_login_millis END WHERE id = ?');
-        $stmt->execute([$sessionToken, $expiresAt, $loginMillis, $loginMillis, $user['id']]);
+        $sessionToken = self::issueAnonymousSession($pdo, $user['id'], $anonymousToken);
+        if ($sessionToken === null) {
+            // A Steam link replaced the guest token between the read and the session write.
+            Response::json([
+                'userId' => null,
+                'username' => null,
+                'email' => null,
+                'accessToken' => null,
+                'authStatus' => 'USER_NOT_FOUND',
+                'message' => 'No user found with this anonymous token',
+            ], 404);
+            return;
+        }
 
         Response::json([
             'userId' => $user['id'],
@@ -207,7 +223,7 @@ class UserManagementController
             return;
         }
 
-        if ($user['session_expires_at'] !== null && $user['session_expires_at'] < Database::now()) {
+        if (Database::sessionExpired($user['session_expires_at'])) {
             Response::json([
                 'userId' => $userId,
                 'isAuthenticated' => false,
@@ -223,6 +239,22 @@ class UserManagementController
             'authStatus' => 'AUTHENTICATED',
             'message' => null,
         ]);
+    }
+
+    /**
+     * 30 day session for a guest, written only while the presented guest token is still the
+     * player's and no Steam ID is linked. A link that converted the guest in the meantime wins.
+     *
+     * @return string|null the session token, null when the guest token no longer opens the player
+     */
+    public static function issueAnonymousSession(PDO $pdo, string $userId, string $anonymousToken): ?string
+    {
+        $sessionToken = bin2hex(random_bytes(32)); // 64 char hex token
+        $expiresAt = gmdate('Y-m-d\TH:i:s', time() + 86400 * 30); // 30 days
+        $loginMillis = Database::nowMillis();
+        $stmt = $pdo->prepare('UPDATE users SET session_token = ?, session_expires_at = ?, last_login_millis = CASE WHEN last_login_millis IS NULL OR last_login_millis < ? THEN ? ELSE last_login_millis END WHERE id = ? AND anonymous_token = ? AND steam_id IS NULL');
+        $stmt->execute([$sessionToken, $expiresAt, $loginMillis, $loginMillis, $userId, $anonymousToken]);
+        return $stmt->rowCount() === 1 ? $sessionToken : null;
     }
 
     private static function stringOrNull($value): ?string
