@@ -68,7 +68,7 @@ class AchievementService
     public function definitions():array
     {
         $catalog=$this->catalog();$present=array_column($catalog['definitions'],'key');
-        return ['apiKeyId'=>$catalog['projectId'],'revision'=>$catalog['revision'],'definitions'=>$catalog['definitions'],
+        return ['apiKeyId'=>$catalog['projectId'],'revision'=>$catalog['revision'],'definitions'=>array_map([AchievementRules::class,'view'],$catalog['definitions']),
             'archivedKeys'=>array_values(array_diff($catalog['lifetimeKeys'],$present)),'limits'=>$this->limits,'serverTime'=>InboxRules::instant(($this->clock)())];
     }
     public function configure($definitions,int $expected):array
@@ -93,7 +93,7 @@ class AchievementService
         if($state['catalogRevision']>$catalog['revision'])$catalog=$this->catalog();
         if($state['catalogRevision']>$catalog['revision'])AchievementRules::fail('STATE_CONFLICT','Catalogue is behind progress');
         $version=hash('sha256',$catalog['projectId'].':'.$user.':'.$catalog['revision'].':'.$state['revision']);$unlocked=array_column($state['unlocks'],'key');
-        $definitions=$known===$version?null:array_values(array_filter($catalog['definitions'],static function($row)use($unlocked){return $row['active']&&(!$row['hidden']||in_array($row['key'],$unlocked,true));}));
+        $definitions=$known===$version?null:array_map([AchievementRules::class,'view'],array_values(array_filter($catalog['definitions'],static function($row)use($unlocked){return $row['active']&&(!$row['hidden']||in_array($row['key'],$unlocked,true));})));
         $progress=array_map(static function($record){return ['key'=>$record['key'],'unlockedAt'=>$record['issuedAt']===null?null:InboxRules::instant($record['issuedAt']),
             'rewardState'=>$record['rewardState'],'inboxEntryId'=>$record['inboxEntryId'],'pendingReward'=>$record['pending']===null?null:
                 ['issuedAt'=>InboxRules::instant($record['issuedAt']),'values'=>$record['pending']['attachment']['values']]];},$state['unlocks']);
@@ -133,14 +133,15 @@ class AchievementService
             $unlocked=array_column($current['unlocks'],'key');$values=array_column($snapshot['values'],null,'key');
             $new=array_values(array_filter($relevant,static function($row)use($unlocked,$values){$condition=$row['condition'];$value=$values[$condition['statisticKey']]??null;return !in_array($row['key'],$unlocked,true)&&$value!==null&&$value['hasValue']&&$value['value']>=$condition['threshold'];}));
             if($new)$this->add($user,$current,$catalog,$new);
-            $snapshot['newlyUnlocked']=array_column($new,'key');return $snapshot;
+            $snapshot['newlyUnlocked']=array_column($new,'key');$snapshot['newlyUnlockedSteamApiNames']=AchievementRules::steamApiNames($new);return $snapshot;
         });
         return $result;
     }
     public function unlock(string $user,string $key):array
     {
         AchievementRules::key($key);
-        $replayed=$this->transaction(function()use($user,$key){
+        $steamApiNames=[];
+        $replayed=$this->transaction(function()use($user,$key,&$steamApiNames){
             $this->player($user,true);$catalog=$this->catalog(1);$current=$this->state($user,$catalog,true);
             if(in_array($key,array_column($current['unlocks'],'key'),true))return true;
             if(!$current['compact'])AchievementStorage::required();
@@ -148,10 +149,10 @@ class AchievementService
             foreach($catalog['definitions']as$row)if($row['key']===$key&&$row['active'])$definition=$row;
             if($definition===null)AchievementRules::fail('ACHIEVEMENT_NOT_FOUND','Achievement not found',404);
             if($definition['mode']!=='manual')AchievementRules::fail('ACHIEVEMENT_NOT_MANUAL','Statistic achievement cannot be unlocked manually');
-            $this->add($user,$current,$catalog,[$definition]);return false;
+            $this->add($user,$current,$catalog,[$definition]);$steamApiNames=AchievementRules::steamApiNames([$definition]);return false;
         });
         $results=$this->statuses($user,[$key]);
-        return ['achievements'=>$this->get($user),'newlyUnlocked'=>$replayed?[]:[$key],'replayed'=>$replayed,'deliveryResults'=>$results];
+        return ['achievements'=>$this->get($user),'newlyUnlocked'=>$replayed?[]:[$key],'newlyUnlockedSteamApiNames'=>$replayed?[]:$steamApiNames,'replayed'=>$replayed,'deliveryResults'=>$results];
     }
     public function deliver(string $user,$keys):array
     {

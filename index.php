@@ -60,6 +60,7 @@ require_once $baseDir . '/src/CrashReporting/CrashReportingController.php';
 require_once $baseDir . '/src/EmailSending/EmailSendingController.php';
 require_once $baseDir . '/src/AppleSignIn/AppleIdTokenVerifier.php';
 require_once $baseDir . '/src/AppleSignIn/AppleSignInController.php';
+require_once $baseDir . '/src/SteamIntegration/SteamIntegrationController.php';
 
 // Initialize
 $envPath = $baseDir . '/.env';
@@ -198,6 +199,8 @@ $router->post($prefix . '/matches/{id}/{action}', [MatchController::class, 'acti
 $router->post($prefix . '/user-management/signup', [UserManagementController::class, 'signup']);
 $router->post($prefix . '/user-management/signin', [UserManagementController::class, 'signin']);
 $router->post($prefix . '/user-management/check-auth', [UserManagementController::class, 'checkAuth']);
+$router->post($prefix . '/user-management/link', [SteamIntegrationController::class, 'link']);
+$router->post($prefix . '/steam/friends/match', [SteamIntegrationController::class, 'friendsMatch']);
 
 // --- Leaderboard ---
 $router->post($prefix . '/leaderboard/submit', [LeaderboardController::class, 'submit']);

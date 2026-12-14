@@ -119,7 +119,7 @@ class Database
         $pdo->prepare($insert . ' INTO inbox_catalog(id,data) VALUES (1,?)')->execute([json_encode($state, JSON_THROW_ON_ERROR)]);
     }
 
-    /** One existing bootstrap metadata query checks both timestamps; no extra login read. */
+    /** One existing bootstrap metadata query checks the timestamps and Steam columns; no extra login read. */
     public static function ensureUserActivityColumns(PDO $pdo): void
     {
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
@@ -128,6 +128,46 @@ class Database
             : array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
         foreach (['created_at_millis', 'last_login_millis'] as $column) if (!in_array($column, $columns, true))
             $pdo->exec('ALTER TABLE users ADD COLUMN ' . $column . ($mysql ? ' BIGINT NULL' : ' INTEGER'));
+        // Steam Integration: the verified 64 bit Steam ID (17 digits) and the friend match interval gate.
+        // Concurrent first requests after an upgrade may both add a column or the index: the loser
+        // re-reads the schema and continues when the other request already added it.
+        foreach (['steam_id' => $mysql ? 'VARCHAR(20) NULL' : 'TEXT', 'steam_friends_match_at' => $mysql ? 'BIGINT NULL' : 'INTEGER'] as $column => $type) {
+            if (in_array($column, $columns, true)) continue;
+            try { $pdo->exec('ALTER TABLE users ADD COLUMN ' . $column . ' ' . $type); }
+            catch (PDOException $error) { if (!in_array($column, self::userColumns($pdo), true)) throw $error; }
+        }
+        // One Steam ID per installation. NULL (no Steam) may repeat in SQLite and MySQL unique indexes.
+        try { self::createIndexIfNotExists($pdo, $mysql ? 'mysql' : 'sqlite', 'idx_users_steam_id', 'users', 'steam_id', true, true); }
+        catch (PDOException $error) { if (!self::hasUniqueSteamIndex($pdo)) throw $error; }
+    }
+
+    private static function userColumns(PDO $pdo): array
+    {
+        return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? $pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users'")->fetchAll(PDO::FETCH_COLUMN)
+            : array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    }
+
+    private static function hasUniqueSteamIndex(PDO $pdo): bool
+    {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $query = $pdo->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND INDEX_NAME='idx_users_steam_id' AND NON_UNIQUE=0");
+            return (int)$query->fetchColumn() > 0;
+        }
+        foreach ($pdo->query('PRAGMA index_list(users)')->fetchAll(PDO::FETCH_ASSOC) as $index)
+            if ($index['name'] === 'idx_users_steam_id') return (int)$index['unique'] === 1;
+        return false;
+    }
+
+    /**
+     * Session expiry check for both drivers. MySQL answers DATETIME as `Y-m-d H:i:s`, SQLite keeps
+     * the written `Y-m-d\TH:i:s`. Compared as text, the space sorts before the T, so a MySQL session
+     * looked expired for the rest of its last day.
+     */
+    public static function sessionExpired(?string $expiresAt, ?string $now = null): bool
+    {
+        if ($expiresAt === null) return false;
+        return str_replace(' ', 'T', substr($expiresAt, 0, 19)) < ($now ?? self::now());
     }
 
     public static function nowMillis(): int { return (int)floor(microtime(true) * 1000); }

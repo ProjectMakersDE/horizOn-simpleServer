@@ -54,7 +54,7 @@ class Auth
         $sessionUser = $stmt->fetch();
 
         if ($sessionUser === false
-            || ($sessionUser['session_expires_at'] !== null && $sessionUser['session_expires_at'] < Database::now())
+            || Database::sessionExpired($sessionUser['session_expires_at'])
         ) {
             self::sessionRequired('Invalid or expired session');
         }

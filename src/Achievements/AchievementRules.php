@@ -27,6 +27,14 @@ class AchievementRules
         if(!is_string($value)||!preg_match('//u',$value)||strlen($value)>$bytes||(!$blank&&preg_match('/^[\s\p{Z}]*$/u',$value)))self::invalid('Invalid bounded UTF-8 text');
         return $value;
     }
+    /** App and operator view of a definition: steamApiName is always present, null when not set. */
+    public static function view(array $definition):array { return $definition+['steamApiName'=>null]; }
+    /** Steam API names of the given definitions in their order, those without one left out. */
+    public static function steamApiNames(array $definitions):array
+    {
+        $names=[];foreach($definitions as $definition)if(isset($definition['steamApiName']))$names[]=$definition['steamApiName'];
+        return $names;
+    }
     public static function content(array $definition,int $issued):array
     {
         return InboxRules::content(['type'=>'achievement','reference'=>$definition['key'],'textKey'=>'horizon.achievement.unlocked',
@@ -35,7 +43,7 @@ class AchievementRules
     public static function definitions($rows,array $previous,array $statistics,array $values,int $now,int $activeLimit=self::ACTIVE,int $lifetimeLimit=self::LIFETIME):array
     {
         if(!is_array($rows)||strlen(InboxRules::json($rows))>1024*1024||($rows!==[]&&array_keys($rows)!==range(0,count($rows)-1)))self::invalid('Provide a bounded definition list');
-        $known=$previous['lifetimeKeys'];$seen=[];$active=0;$next=[];
+        $known=$previous['lifetimeKeys'];$seen=[];$steamNames=[];$active=0;$next=[];
         foreach($rows as $row){
             if(!is_array($row))self::invalid('Definition must be an object');
             $key=self::key($row['key']??null);if(isset($seen[$key]))self::invalid('Duplicate achievement key');$seen[$key]=true;
@@ -70,6 +78,13 @@ class AchievementRules
             usort($normalized,static function($a,$b){return strcmp($a['key'],$b['key']);});$rewards=['values'=>$normalized];
             foreach($rewards['values']as$value)if(!isset($values[$value['key']])||$value['amount']>$values[$value['key']]['maxBalance'])self::fail('UNKNOWN_VALUE','Reward must fit a configured maximum balance',422);
             $definition=['key'=>$key,'name'=>$name,'description'=>$description,'imageUrl'=>$image,'hidden'=>$hidden,'active'=>$enabled,'mode'=>$mode,'condition'=>$condition,'rewards'=>$rewards];
+            // Steam Integration: the Steam achievement the game sets on unlock. Stored only when set, so older catalogues stay byte-identical.
+            $steamApiName=$row['steamApiName']??null;
+            if($steamApiName!==null){
+                if(!is_string($steamApiName)||!preg_match('/^[A-Za-z0-9_]{1,128}$/D',$steamApiName))self::invalid('Invalid steamApiName');
+                if(isset($steamNames[$steamApiName]))self::fail('STEAM_API_NAME_DUPLICATE','Steam API name is used by another achievement');
+                $steamNames[$steamApiName]=true;$definition['steamApiName']=$steamApiName;
+            }
             $next[]=$definition;if(!in_array($key,$known,true))$known[]=$key;
         }
         if($active>$activeLimit && $active>count(array_filter($previous['definitions'],static function($row){return $row['active'];})))self::fail('ACHIEVEMENT_LIMIT_REACHED','Active definition limit reached',403);
