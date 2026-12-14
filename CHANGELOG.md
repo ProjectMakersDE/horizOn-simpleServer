@@ -1,3 +1,17 @@
+# [1.10.0](https://github.com/ProjectMakersDE/horizOn-simpleServer/compare/v1.9.0...v1.10.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **docs:** call the Steam feature Steam Integration ([e6c4b84](https://github.com/ProjectMakersDE/horizOn-simpleServer/commit/e6c4b84f9d8a78b7149fd3df917d207fcc17d29f))
+* Steam Link races, MySQL session expiry and object steamIds ([4ea102a](https://github.com/ProjectMakersDE/horizOn-simpleServer/commit/4ea102a535426f218e077b87d54a5c70538c3704))
+* **steam:** rename the SteamLink folder, class and tests to SteamIntegration ([5f79eb4](https://github.com/ProjectMakersDE/horizOn-simpleServer/commit/5f79eb43518ea776bf2c9ca3a942b176a14bd151))
+
+
+### Features
+
+* Steam sign in, link and friend match (Steam Link) ([2612414](https://github.com/ProjectMakersDE/horizOn-simpleServer/commit/261241454410c058379deb7d93f1392d1a4be3b0))
+
 # [1.9.0](https://github.com/ProjectMakersDE/horizOn-simpleServer/compare/v1.8.0...v1.9.0) (2026-11-24)
 
 
