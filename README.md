@@ -400,6 +400,8 @@ Run `bash tests/test.sh` for HTTP/source checks; `tests/gift-codes-v2.php` and
 | GET | `/email-sending/{emailId}` | Get email status |
 | POST | `/email-sending/ticker` | Process pending emails (cron endpoint) |
 
+Each player can be sent at most one email per 24 hours. Immediate and scheduled emails count when they are queued, a cancelled email frees the slot. A further request returns `429` with code `DAILY_EMAIL_LIMIT`.
+
 ### Player Profile
 
 | Method | Endpoint | Description |

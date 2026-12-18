@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 class EmailSendingController
 {
+    /** A player gets at most this many emails per 24 hours, counted when queued. */
+    public const MAX_EMAILS_PER_USER_PER_DAY = 1;
+
     /**
      * POST /api/v1/app/email-sending/send
      * Queue an email to a registered user.
@@ -103,6 +106,15 @@ class EmailSendingController
                 return;
             }
             $scheduledAtValue = gmdate('Y-m-d\TH:i:s\Z', $scheduledTime);
+        }
+
+        if (self::dailyLimitReached($pdo, $userId)) {
+            Response::error(
+                'Daily email limit reached for this user (max: ' . self::MAX_EMAILS_PER_USER_PER_DAY . ' per 24 hours)',
+                'DAILY_EMAIL_LIMIT',
+                429
+            );
+            return;
         }
 
         $emailId = Database::uuid();
@@ -322,6 +334,18 @@ class EmailSendingController
             $body = str_replace($placeholder, htmlspecialchars($plain, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $body);
         }
         return [$subject, $body];
+    }
+
+    /**
+     * True when the player already got the daily maximum of emails queued in the last 24 hours.
+     * Immediate and scheduled emails count when queued, a cancelled email is deleted and frees the slot.
+     */
+    public static function dailyLimitReached(PDO $pdo, string $userId, ?int $now = null): bool
+    {
+        $since = gmdate('Y-m-d\TH:i:s', ($now ?? time()) - 86400);
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM email_queue WHERE user_id = ? AND created_at > ?');
+        $stmt->execute([$userId, $since]);
+        return (int)$stmt->fetchColumn() >= self::MAX_EMAILS_PER_USER_PER_DAY;
     }
 
     /**

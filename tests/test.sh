@@ -913,6 +913,18 @@ $second = EmailSendingController::claimPending($pdo, $rows);
 echo "first=", implode(",", array_column($first, "id")), " second=", count($second);')
 assert_contains "ticker claims pending emails once" 'first=a,b second=0' "$EMAIL_CLAIM"
 
+# A player gets at most one email per 24 hours, older emails no longer count.
+EMAIL_LIMIT=$(php -r 'require "src/EmailSending/EmailSendingController.php";
+$pdo = new PDO("sqlite::memory:"); $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo->exec("CREATE TABLE email_queue (id TEXT PRIMARY KEY, user_id TEXT, created_at TEXT)");
+$now = time();
+$ins = $pdo->prepare("INSERT INTO email_queue VALUES (?, ?, ?)");
+$ins->execute(["a", "u1", gmdate("Y-m-d\\TH:i:s", $now - 3600)]);
+$ins->execute(["b", "u2", gmdate("Y-m-d\\TH:i:s", $now - 90000)]);
+$r = fn($u) => EmailSendingController::dailyLimitReached($pdo, $u, $now) ? "blocked" : "ok";
+echo "u1=", $r("u1"), " u2=", $r("u2"), " u3=", $r("u3");')
+assert_contains "one email per player per 24 hours" 'u1=blocked u2=ok u3=ok' "$EMAIL_LIMIT"
+
 # ---- 13. Apple Sign-In (disabled + bad token) ----
 echo ""
 echo -e "${BOLD}--- Apple Sign-In ---${NC}"
