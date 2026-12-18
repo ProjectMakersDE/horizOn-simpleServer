@@ -238,11 +238,7 @@ class EmailSendingController
             return;
         }
 
-        // Mark all as processing
-        $ids = array_column($emails, 'id');
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $stmt = $pdo->prepare("UPDATE email_queue SET status = 'processing' WHERE id IN ({$placeholders})");
-        $stmt->execute($ids);
+        $emails = self::claimPending($pdo, $emails);
 
         $sent = 0;
         $failed = 0;
@@ -326,6 +322,19 @@ class EmailSendingController
             $body = str_replace($placeholder, htmlspecialchars($plain, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $body);
         }
         return [$subject, $body];
+    }
+
+    /**
+     * Claims each email atomically: only the call that moves it from pending to
+     * processing gets it back, so overlapping ticker calls never send twice.
+     */
+    public static function claimPending(PDO $pdo, array $emails): array
+    {
+        $claim = $pdo->prepare("UPDATE email_queue SET status = 'processing' WHERE id = ? AND status = 'pending'");
+        return array_values(array_filter($emails, function (array $email) use ($claim): bool {
+            $claim->execute([$email['id']]);
+            return $claim->rowCount() === 1;
+        }));
     }
 
     private static function getSmtpConfig(PDO $pdo): ?array

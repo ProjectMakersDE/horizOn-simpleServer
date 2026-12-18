@@ -902,6 +902,17 @@ assert_contains "email body escapes injected HTML" '<p>Hello &lt;a href=&quot;ht
 assert_not_contains "email body contains no injected link tag" '<a href' "$(echo "$EMAIL_RENDER" | tail -1)"
 assert_contains "email subject keeps the plain value" 'Hi <a href="https://evil.example">Tom & Co</a>' "$EMAIL_RENDER"
 
+# Overlapping ticker calls claim each queued email only once.
+EMAIL_CLAIM=$(php -r 'require "src/EmailSending/EmailSendingController.php";
+$pdo = new PDO("sqlite::memory:"); $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo->exec("CREATE TABLE email_queue (id TEXT PRIMARY KEY, status TEXT)");
+$pdo->exec("INSERT INTO email_queue VALUES (\"a\", \"pending\"), (\"b\", \"pending\"), (\"c\", \"sent\")");
+$rows = [["id" => "a"], ["id" => "b"], ["id" => "c"]];
+$first = EmailSendingController::claimPending($pdo, $rows);
+$second = EmailSendingController::claimPending($pdo, $rows);
+echo "first=", implode(",", array_column($first, "id")), " second=", count($second);')
+assert_contains "ticker claims pending emails once" 'first=a,b second=0' "$EMAIL_CLAIM"
+
 # ---- 13. Apple Sign-In (disabled + bad token) ----
 echo ""
 echo -e "${BOLD}--- Apple Sign-In ---${NC}"
