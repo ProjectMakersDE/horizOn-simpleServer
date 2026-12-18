@@ -892,6 +892,16 @@ assert_contains "crash report returns id" '"id"' "$CRASH_BODY"
 assert_contains "crash report returns groupId" '"groupId"' "$CRASH_BODY"
 assert_contains "crash report returns createdAt" '"createdAt"' "$CRASH_BODY"
 
+# ---- Email template variables are HTML-escaped in the body ----
+echo ""
+echo -e "${BOLD}--- Email Rendering ---${NC}"
+EMAIL_RENDER=$(php -r 'require "src/EmailSending/EmailSendingController.php";
+[$subject, $body] = EmailSendingController::renderTemplate("Hi {{name}}", "<p>Hello {{name}}, {{n}}</p>", ["name" => "<a href=\"https://evil.example\">Tom & Co</a>", "n" => 3, "x" => ["array"]]);
+echo $subject, "\n", $body;')
+assert_contains "email body escapes injected HTML" '<p>Hello &lt;a href=&quot;https://evil.example&quot;&gt;Tom &amp; Co&lt;/a&gt;, 3</p>' "$EMAIL_RENDER"
+assert_not_contains "email body contains no injected link tag" '<a href' "$(echo "$EMAIL_RENDER" | tail -1)"
+assert_contains "email subject keeps the plain value" 'Hi <a href="https://evil.example">Tom & Co</a>' "$EMAIL_RENDER"
+
 # ---- 13. Apple Sign-In (disabled + bad token) ----
 echo ""
 echo -e "${BOLD}--- Apple Sign-In ---${NC}"

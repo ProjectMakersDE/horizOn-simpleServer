@@ -505,6 +505,8 @@ INSERT INTO email_templates (id, slug, name, subject, body, variables) VALUES (
 );
 ```
 
+Variable values come from the game client, so the server HTML-escapes them in the body. Put markup and links into the template itself, never into a variable. The subject keeps the plain value.
+
 ### 3. Add Email Addresses to Users
 
 The `users` table has an `email` column (added automatically by migration). Update your users with their email addresses:

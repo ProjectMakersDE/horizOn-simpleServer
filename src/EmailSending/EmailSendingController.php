@@ -280,11 +280,7 @@ class EmailSendingController
                 $subject = $subjectMap[$language] ?? $subjectMap['en'] ?? '';
                 $body = $bodyMap[$language] ?? $bodyMap['en'] ?? '';
 
-                // Replace variables
-                foreach ($variables as $key => $value) {
-                    $subject = str_replace('{{' . $key . '}}', $value, $subject);
-                    $body = str_replace('{{' . $key . '}}', $value, $body);
-                }
+                [$subject, $body] = self::renderTemplate($subject, $body, $variables);
 
                 // Send via SMTP
                 $success = self::sendSmtp($smtp, $user['email'], $user['display_name'], $subject, $body);
@@ -310,6 +306,27 @@ class EmailSendingController
     }
 
     // --- Private helpers ---
+
+    /**
+     * Fills {{name}} placeholders. The body is sent as text/html, so player-supplied
+     * values are HTML-escaped there and cannot inject markup or links. The subject is
+     * a base64-encoded header and keeps the plain value. Non-scalar values are ignored.
+     *
+     * @return array{0: string, 1: string} [subject, body]
+     */
+    public static function renderTemplate(string $subject, string $body, array $variables): array
+    {
+        foreach ($variables as $key => $value) {
+            if (!is_scalar($value)) {
+                continue;
+            }
+            $placeholder = '{{' . $key . '}}';
+            $plain = (string)$value;
+            $subject = str_replace($placeholder, $plain, $subject);
+            $body = str_replace($placeholder, htmlspecialchars($plain, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $body);
+        }
+        return [$subject, $body];
+    }
 
     private static function getSmtpConfig(PDO $pdo): ?array
     {
