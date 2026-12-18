@@ -14,6 +14,8 @@ class CloudSaveController
             return;
         }
 
+        Auth::requirePlayerSession($request, $userId);
+
         if ($saveData === null) {
             Response::badRequest('saveData is required');
             return;
@@ -58,6 +60,8 @@ class CloudSaveController
             Response::badRequest('userId is required');
             return;
         }
+
+        Auth::requirePlayerSession($request, $userId);
 
         $pdo = Database::connect();
         $stmt = $pdo->prepare('SELECT data FROM cloud_saves WHERE user_id = ?');

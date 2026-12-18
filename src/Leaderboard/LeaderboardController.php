@@ -14,6 +14,8 @@ class LeaderboardController
             return;
         }
 
+        Auth::requirePlayerSession($request, $userId);
+
         $score = (int)$score;
         if ($score < 0) {
             Response::badRequest('score must be non-negative');

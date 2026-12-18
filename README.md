@@ -195,7 +195,7 @@ All endpoints are prefixed with `/api/v1/app`. Except for `/health`, all endpoin
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/leaderboard/submit` | Submit or update a score |
+| POST | `/leaderboard/submit` | Submit or update a score (Bearer session of `userId`) |
 | GET | `/leaderboard/top` | Get top leaderboard entries (each with the player `profile`) |
 | GET | `/leaderboard/rank` | Get a user's rank (with `profile`) |
 | GET | `/leaderboard/around` | Get entries around a user's position (each with `profile`) |
@@ -204,8 +204,8 @@ All endpoints are prefixed with `/api/v1/app`. Except for `/health`, all endpoin
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/cloud-save/save` | Save user data (max 300 KB) |
-| POST | `/cloud-save/load` | Load user data |
+| POST | `/cloud-save/save` | Save user data, max 300 KB (Bearer session of `userId`) |
+| POST | `/cloud-save/load` | Load user data (Bearer session of `userId`) |
 
 ### Remote Config
 

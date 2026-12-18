@@ -236,7 +236,7 @@ echo -e "${BOLD}--- Leaderboard ---${NC}"
 
 # Submit score
 SUBMIT_RESP=$(curl -s -w "\n%{http_code}" "$BASE_URL/leaderboard/submit" \
-    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN" \
     -d "{\"userId\":\"$USER_ID\",\"score\":1500}")
 SUBMIT_STATUS=$(echo "$SUBMIT_RESP" | tail -1)
 assert_status "POST /leaderboard/submit" 200 "$SUBMIT_STATUS"
@@ -260,7 +260,7 @@ assert_contains "around contains TestPlayer" 'TestPlayer' "$AROUND_RESP"
 
 # Submit higher score - should update
 curl -s -o /dev/null "$BASE_URL/leaderboard/submit" \
-    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN" \
     -d "{\"userId\":\"$USER_ID\",\"score\":2000}"
 
 RANK_RESP2=$(curl -s "$BASE_URL/leaderboard/rank?userId=$USER_ID" -H "X-API-Key: $API_KEY")
@@ -272,7 +272,7 @@ echo -e "${BOLD}--- Cloud Save ---${NC}"
 
 # Save
 SAVE_RESP=$(curl -s -w "\n%{http_code}" "$BASE_URL/cloud-save/save" \
-    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN" \
     -d "{\"userId\":\"$USER_ID\",\"saveData\":\"{\\\"level\\\":5,\\\"coins\\\":100}\"}")
 SAVE_BODY=$(echo "$SAVE_RESP" | sed '$d')
 SAVE_STATUS=$(echo "$SAVE_RESP" | tail -1)
@@ -282,7 +282,7 @@ assert_contains "save returns dataSizeBytes" '"dataSizeBytes"' "$SAVE_BODY"
 
 # Load
 LOAD_RESP=$(curl -s "$BASE_URL/cloud-save/load" \
-    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN" \
     -d "{\"userId\":\"$USER_ID\"}")
 assert_contains "POST /cloud-save/load returns found true" '"found":true' "$LOAD_RESP"
 assert_contains "cloud-save load contains level data" 'level' "$LOAD_RESP"
@@ -297,11 +297,31 @@ SESSION_LOAD_RESP=$(curl -s "$BASE_URL/cloud-save/load" \
     -d "{\"userId\":\"$USER_ID\"}")
 assert_contains "Cloud Save accepts SDK POST load with Bearer session" '"saveData":"session-save"' "$SESSION_LOAD_RESP"
 
-# Load non-existent user
-LOAD_MISSING_RESP=$(curl -s "$BASE_URL/cloud-save/load" \
+# Cloud Save and leaderboard submit are bound to the player session (401 without, 403 for another player).
+CS_NOSESSION_LOAD=$(curl -s -w "\n%{http_code}" "$BASE_URL/cloud-save/load" \
     -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
-    -d '{"userId":"00000000-0000-0000-0000-000000000000"}')
-assert_contains "cloud-save load missing user returns found false" '"found":false' "$LOAD_MISSING_RESP"
+    -d "{\"userId\":\"$USER_ID\"}")
+assert_status "cloud-save load without session returns 401" 401 "$(echo "$CS_NOSESSION_LOAD" | tail -1)"
+assert_contains "cloud-save load without session returns SESSION_REQUIRED" '"code":"SESSION_REQUIRED"' "$CS_NOSESSION_LOAD"
+assert_not_contains "cloud-save load without session leaks no save data" 'session-save' "$CS_NOSESSION_LOAD"
+CS_NOSESSION_SAVE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/cloud-save/save" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+    -d "{\"userId\":\"$USER_ID\",\"saveData\":\"overwritten\"}")
+assert_status "cloud-save save without session returns 401" 401 "$CS_NOSESSION_SAVE"
+CS_INVALID_SAVE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/cloud-save/save" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer invalid-session-token" \
+    -d "{\"userId\":\"$USER_ID\",\"saveData\":\"overwritten\"}")
+assert_status "cloud-save save with invalid session returns 401" 401 "$CS_INVALID_SAVE"
+LB_NOSESSION=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/leaderboard/submit" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+    -d "{\"userId\":\"$USER_ID\",\"score\":999999}")
+assert_status "leaderboard submit without session returns 401" 401 "$LB_NOSESSION"
+CS_UNCHANGED=$(curl -s "$BASE_URL/cloud-save/load" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN" \
+    -d "{\"userId\":\"$USER_ID\"}")
+assert_contains "rejected writes leave the save unchanged" '"saveData":"session-save"' "$CS_UNCHANGED"
+LB_UNCHANGED=$(curl -s "$BASE_URL/leaderboard/rank?userId=$USER_ID" -H "X-API-Key: $API_KEY")
+assert_contains "rejected submit leaves the score unchanged" '"score":2000' "$LB_UNCHANGED"
 
 # ---- 6. Remote Config ----
 echo ""
@@ -536,6 +556,25 @@ SIGNIN2_BODY=$(curl -s "$BASE_URL/user-management/signin" \
     -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
     -d "{\"type\":\"ANONYMOUS\",\"anonymousToken\":\"$ANON_TOKEN_2\"}")
 SESSION_TOKEN_2=$(echo "$SIGNIN2_BODY" | php -r 'echo json_decode(file_get_contents("php://stdin"))->accessToken;')
+
+# Another player's session must not reach the first player's Cloud Save or score.
+CS_FOREIGN_LOAD=$(curl -s -w "\n%{http_code}" "$BASE_URL/cloud-save/load" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN_2" \
+    -d "{\"userId\":\"$USER_ID\"}")
+assert_status "cloud-save load with another player's session returns 403" 403 "$(echo "$CS_FOREIGN_LOAD" | tail -1)"
+assert_contains "cloud-save foreign load returns SESSION_FORBIDDEN" '"code":"SESSION_FORBIDDEN"' "$CS_FOREIGN_LOAD"
+CS_FOREIGN_SAVE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/cloud-save/save" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN_2" \
+    -d "{\"userId\":\"$USER_ID\",\"saveData\":\"overwritten\"}")
+assert_status "cloud-save save with another player's session returns 403" 403 "$CS_FOREIGN_SAVE"
+LB_FOREIGN=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/leaderboard/submit" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN_2" \
+    -d "{\"userId\":\"$USER_ID\",\"score\":999999}")
+assert_status "leaderboard submit with another player's session returns 403" 403 "$LB_FOREIGN"
+CS_MISSING=$(curl -s "$BASE_URL/cloud-save/load" \
+    -X POST -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -H "Authorization: Bearer $SESSION_TOKEN_2" \
+    -d "{\"userId\":\"$USER_ID_2\"}")
+assert_contains "cloud-save load of a player without a save returns found false" '"found":false' "$CS_MISSING"
 
 # Seed a redeemable gift code directly in the test database
 php -r '$pdo = new PDO("sqlite:./data/test_horizon_integration.db");
